@@ -510,15 +510,14 @@ void run_inference(uint16_t expected_class)
   #endif
 
   #if CLA_STAGE_CONV2_POOL2
-    Cla1ForceTask2andWait();          /* sequential: wait for S2 (+ S3) */
+    Cla1ForceTask2andWait();          /* sequential: S2 and S3 in Cla1Task2 */
   #else
     conv2_pool_fused_cpu(workspace, &workspace[POOL1_SIZE], conv2_weights, conv2_bias);
-  #endif
-
-  #if CLA_STAGE_DENSE
-//    Cla1ForceTask3andWait();
-  #else
+    #if CLA_TASK3_USED
+    Cla1ForceTask3andWait();          /* only S3 on the CLA */
+    #else
     dense_fc_cpu(&workspace[POOL1_SIZE], weight, fc_bias, fResult);
+    #endif
   #endif
   #if !CLA_ANY_STAGE
     GPIO_WritePin(19, 1);             /* all on the C28x: GPIO19 times S1-S3 */
@@ -582,7 +581,7 @@ void CLA_initCpu1Cla1(void)
   #if CLA_STAGE_CONV2_POOL2
     Cla1Regs.MVECT2 = (uint16_t)(&Cla1Task2);
   #endif
-  #if CLA_STAGE_DENSE
+  #if CLA_TASK3_USED
     Cla1Regs.MVECT3 = (uint16_t)(&Cla1Task3);
   #endif
 #endif

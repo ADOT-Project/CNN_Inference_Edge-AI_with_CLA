@@ -48,7 +48,9 @@ __interrupt void Cla1Task1(void)
 #endif
 
 #if CLA_STAGE_CONV2_POOL2
-/** @brief conv2 + pool2 into workspace[POOL1_SIZE]. */
+/** @brief S2 (conv2 + pool2) and, when it is on the CLA too, S3 (dense):
+ *         everything after the split point in one task; GPIO67 low while
+ *         it runs. */
 #pragma CODE_SECTION(Cla1Task2, "Cla1Prog")
 __interrupt void Cla1Task2(void)
 {
@@ -59,19 +61,22 @@ __interrupt void Cla1Task2(void)
 #endif
     GpioDataRegs.GPCCLEAR.bit.GPIO67 = 1;
     conv2_pool_fused_cla(pool1, &workspace[POOL1_SIZE], conv2_weights, conv2_bias);
+#if CLA_STAGE_DENSE
     K_DENSE_BODY(&workspace[POOL1_SIZE], weight, fc_bias, fResult)
+#endif
     GpioDataRegs.GPCSET.bit.GPIO67 = 1;
 }
 #endif
 
-#if CLA_STAGE_DENSE
-/** @brief Dense layer into fResult. */
+#if CLA_TASK3_USED
+/** @brief S3 (dense) alone, when only the dense layer is on the CLA;
+ *         GPIO67 low while it runs. */
 #pragma CODE_SECTION(Cla1Task3, "Cla1Prog")
 __interrupt void Cla1Task3(void)
 {
-//    GpioDataRegs.GPCCLEAR.bit.GPIO67 = 1;
+    GpioDataRegs.GPCCLEAR.bit.GPIO67 = 1;
     K_DENSE_BODY(&workspace[POOL1_SIZE], weight, fc_bias, fResult)
-//    GpioDataRegs.GPCSET.bit.GPIO67 = 1;
+    GpioDataRegs.GPCSET.bit.GPIO67 = 1;
 }
 #endif
 

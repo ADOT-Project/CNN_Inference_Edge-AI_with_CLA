@@ -62,12 +62,24 @@ extern int16_t workspace[];          /**< Pool1/pool2 scratch buffer. */
 /** @brief CLA task 1: the CLA stages, or only conv1+pool1 when split. */
 __interrupt void Cla1Task1();
 #include "cla_pipeline_config.h"
+
+/* One split point: the stages before it run on the C28x, the ones after it
+   on the CLA. The four placements are none, S3, S2-S3 and S1-S3 on the CLA;
+   a stage on the C28x after one on the CLA is not supported. */
+#if (CLA_STAGE_CONV1_POOL1 && !CLA_STAGE_CONV2_POOL2) || \
+    (CLA_STAGE_CONV2_POOL2 && !CLA_STAGE_DENSE)
+#error "cla_pipeline_config.h: the CLA stages must be the last ones (none, S3, S2-S3 or S1-S3)"
+#endif
+
+/** S3 runs in a task of its own only when it is the one stage on the CLA. */
+#define CLA_TASK3_USED  (!CLA_SINGLE_TASK && CLA_STAGE_DENSE && !CLA_STAGE_CONV2_POOL2)
+
 #if !CLA_SINGLE_TASK && CLA_STAGE_CONV2_POOL2
-/** @brief CLA task 2: conv2+pool2. */
+/** @brief CLA task 2: S2, and S3 when it is on the CLA too. */
 __interrupt void Cla1Task2();
 #endif
-#if !CLA_SINGLE_TASK && CLA_STAGE_DENSE
-/** @brief CLA task 3: dense layer. */
+#if CLA_TASK3_USED
+/** @brief CLA task 3: S3 alone. */
 __interrupt void Cla1Task3();
 #endif
 
