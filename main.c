@@ -219,6 +219,9 @@ const int16_t weight [DENSE_LAYER_WEIGHTS] = {
 Uint16 adcData0[RESULTS_BUFFER_SIZE]; /**< ADC DMA buffer. */
 volatile Uint16 done; /**< Set by the DMA ISR. */
 volatile uint16_t cla_done = 0; /**< Set when inference finished. */
+#if CLA_SINGLE_TASK
+static uint16_t cla_pending = 0; /**< A CLA run was started and not scored yet. */
+#endif
 #endif
 
 void CLA_configClaMemory(void);
@@ -395,6 +398,12 @@ int main(void)
 #endif
 
         int idx = 0;
+#if CLA_SINGLE_TASK
+        /* The CLA reads input_image during the whole task. When the features
+           take less time than the network (Exp. 2), wait for it here; when
+           they take longer (Exp. 1, 3) it has long finished. */
+        while (cla_pending && !cla_done) {}
+#endif
                 for ( f = 0; f < FEAT_N_FRAMES; f++) {
                     for ( o = 0; o < FEAT_N_OUT; o++) {
                         float scaled = features[f][o] * INPUT_SCALE;
@@ -457,13 +466,14 @@ static void record_result(uint16_t expected_class)
 void run_inference(uint16_t expected_class)
 {
 #if CLA_SINGLE_TASK
-    static uint16_t pending = 0, pending_class = 0;
-    if (pending && cla_done) {
+    static uint16_t pending_class = 0;
+    while (cla_pending && !cla_done) {}   /* never force the task while it runs */
+    if (cla_pending) {
         record_result(pending_class);
     }
     cla_done = 0;
     Cla1ForceTask1();
-    pending = 1;
+    cla_pending = 1;
     pending_class = expected_class;
 #elif SPLIT_DB_ACTIVE
     /* S1 of this window goes into the buffer the CLA is NOT reading, so it
@@ -494,7 +504,9 @@ void run_inference(uint16_t expected_class)
   #else
     GPIO_WritePin(19, 0);
     conv1_pool_fused_cpu(input_image, workspace, conv1_weights, conv1_bias);
-    GPIO_WritePin(19, 1);
+    #if CLA_ANY_STAGE
+    GPIO_WritePin(19, 1);             /* split: GPIO19 times S1 */
+    #endif
   #endif
 
   #if CLA_STAGE_CONV2_POOL2
@@ -507,6 +519,9 @@ void run_inference(uint16_t expected_class)
 //    Cla1ForceTask3andWait();
   #else
     dense_fc_cpu(&workspace[POOL1_SIZE], weight, fc_bias, fResult);
+  #endif
+  #if !CLA_ANY_STAGE
+    GPIO_WritePin(19, 1);             /* all on the C28x: GPIO19 times S1-S3 */
   #endif
 
     cla_done = 1;
