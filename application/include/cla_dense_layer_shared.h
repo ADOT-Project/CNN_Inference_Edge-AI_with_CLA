@@ -71,6 +71,24 @@ __interrupt void Cla1Task2();
 __interrupt void Cla1Task3();
 #endif
 
+/**
+ * Split placement with two pool1 buffers (S1 on the C28x, S2 and S3 in one
+ * CLA task, Cla1Task2). The C28x writes window n+1's S1 output into one
+ * buffer while the CLA reads window n's from the other, so S1 overlaps S2-S3
+ * and the CLA result is read on the next call, as in the single-task mode.
+ * 0: the C28x waits for the CLA after each window (sequential).
+ */
+#ifndef SPLIT_DOUBLE_BUFFER
+#define SPLIT_DOUBLE_BUFFER 1
+#endif
+#define SPLIT_DB_ACTIVE  (SPLIT_DOUBLE_BUFFER && !CLA_SINGLE_TASK && \
+                          !CLA_STAGE_CONV1_POOL1 && CLA_STAGE_CONV2_POOL2 && \
+                          CLA_STAGE_DENSE)
+#if SPLIT_DB_ACTIVE
+extern int16_t pool1_b[];             /**< Second pool1 buffer. */
+extern volatile uint16_t pool1_sel;   /**< Buffer the CLA reads: 0 workspace, 1 pool1_b. */
+#endif
+
 #ifdef __cplusplus
 }
 #endif

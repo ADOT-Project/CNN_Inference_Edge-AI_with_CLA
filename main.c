@@ -67,6 +67,17 @@ float fResult[NUM_CLASSES]; /**< Output logits. */
 #pragma DATA_ALIGN(workspace, 8)
  int16_t workspace[MAX_ELEMENTS] = {0.0f}; /**< Pool1 + pool2 outputs. */
 
+#if SPLIT_DB_ACTIVE
+/* Second pool1 buffer: the C28x writes S1 of window n+1 here (or into
+   workspace) while the CLA reads window n from the other one. */
+#pragma DATA_SECTION(pool1_b, "CLADataLS0");
+#pragma DATA_ALIGN(pool1_b, 8)
+int16_t pool1_b[POOL1_SIZE];
+
+#pragma DATA_SECTION(pool1_sel, "CpuToCla1MsgRAM");
+volatile uint16_t pool1_sel; /**< Buffer Cla1Task2 reads: 0 workspace, 1 pool1_b. */
+#endif
+
 /** @brief Dense weights read by the CLA (written by ADOT export). */
 #if CLA_STAGE_DENSE
 #pragma DATA_SECTION(weight,"CLADataLS1");
@@ -402,14 +413,14 @@ int main(void)
         }
 #endif
 
-        GPIO_WritePin(19, 0);
+//        GPIO_WritePin(19, 0);
 
         run_inference(g_expected_class);
-        GPIO_WritePin(19, 1);
+//        GPIO_WritePin(19, 1);
 
 #if TEST_SCI_STREAM
-  #if CLA_SINGLE_TASK
-        while (!cla_done) {}   /* single task: the result is not in yet */
+  #if CLA_SINGLE_TASK || SPLIT_DB_ACTIVE
+        while (!cla_done) {}   /* the CLA result is not in yet */
   #endif
         sci_stream_send_result(fResult);
 #endif
@@ -454,23 +465,46 @@ void run_inference(uint16_t expected_class)
     Cla1ForceTask1();
     pending = 1;
     pending_class = expected_class;
+#elif SPLIT_DB_ACTIVE
+    /* S1 of this window goes into the buffer the CLA is NOT reading, so it
+       overlaps S2-S3 of the previous window (Cla1Task2 runs both). */
+    static uint16_t pending = 0, pending_class = 0, next = 0;
+    int16_t *pool1 = next ? pool1_b : workspace;
+
+    GPIO_WritePin(19, 0);
+    conv1_pool_fused_cpu(input_image, pool1, conv1_weights, conv1_bias);
+    GPIO_WritePin(19, 1);
+
+    while (pending && !cla_done) {}   /* previous window still on the CLA */
+    if (pending) {
+        record_result(pending_class); /* fResult of the previous window */
+    }
+
+    pool1_sel = next;                 /* tell the CLA which buffer to read */
+    cla_done = 0;
+    Cla1ForceTask2();                 /* S2 + S3; the end-of-task ISR sets cla_done */
+    pending = 1;
+    pending_class = expected_class;
+    next ^= 1;
 #else
     cla_done = 0;
 
   #if CLA_STAGE_CONV1_POOL1
     Cla1ForceTask1andWait();
   #else
+    GPIO_WritePin(19, 0);
     conv1_pool_fused_cpu(input_image, workspace, conv1_weights, conv1_bias);
+    GPIO_WritePin(19, 1);
   #endif
 
   #if CLA_STAGE_CONV2_POOL2
-    Cla1ForceTask2andWait();
+    Cla1ForceTask2andWait();          /* sequential: wait for S2 (+ S3) */
   #else
     conv2_pool_fused_cpu(workspace, &workspace[POOL1_SIZE], conv2_weights, conv2_bias);
   #endif
 
   #if CLA_STAGE_DENSE
-    Cla1ForceTask3andWait();
+//    Cla1ForceTask3andWait();
   #else
     dense_fc_cpu(&workspace[POOL1_SIZE], weight, fc_bias, fResult);
   #endif
@@ -544,6 +578,10 @@ void CLA_initCpu1Cla1(void)
     PieVectTable.CLA1_1_INT  = &cla1Isr1;
 
     PieCtrlRegs.PIEIER11.bit.INTx1 = 1;
+#if SPLIT_DB_ACTIVE
+    PieVectTable.CLA1_2_INT  = &cla1Isr1;    /* end of Cla1Task2 (S2 + S3) */
+    PieCtrlRegs.PIEIER11.bit.INTx2 = 1;
+#endif
     IER |= (M_INT11 );
     EDIS;
 }

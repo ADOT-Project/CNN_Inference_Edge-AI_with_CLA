@@ -52,7 +52,15 @@ __interrupt void Cla1Task1(void)
 #pragma CODE_SECTION(Cla1Task2, "Cla1Prog")
 __interrupt void Cla1Task2(void)
 {
-    conv2_pool_fused_cla(workspace, &workspace[POOL1_SIZE], conv2_weights, conv2_bias);
+#if SPLIT_DB_ACTIVE
+    const int16_t *pool1 = pool1_sel ? pool1_b : workspace;
+#else
+    const int16_t *pool1 = workspace;
+#endif
+    GpioDataRegs.GPCCLEAR.bit.GPIO67 = 1;
+    conv2_pool_fused_cla(pool1, &workspace[POOL1_SIZE], conv2_weights, conv2_bias);
+    K_DENSE_BODY(&workspace[POOL1_SIZE], weight, fc_bias, fResult)
+    GpioDataRegs.GPCSET.bit.GPIO67 = 1;
 }
 #endif
 
@@ -61,7 +69,9 @@ __interrupt void Cla1Task2(void)
 #pragma CODE_SECTION(Cla1Task3, "Cla1Prog")
 __interrupt void Cla1Task3(void)
 {
+//    GpioDataRegs.GPCCLEAR.bit.GPIO67 = 1;
     K_DENSE_BODY(&workspace[POOL1_SIZE], weight, fc_bias, fResult)
+//    GpioDataRegs.GPCSET.bit.GPIO67 = 1;
 }
 #endif
 
